@@ -1,1 +1,219 @@
-<!-- Usa el archivo generador_de_grupos_api_autosave.html que ya tienes preparado -->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generador de grupos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  body {
+    margin: 0;
+    font-family: Inter, sans-serif;
+    background: #0b1020;
+    color: #f7f9ff;
+  }
+  .wrap { max-width: 1200px; margin: 20px auto; padding: 0 16px; }
+  h1 { text-align: center; color: #7aa2ff; }
+  .nav { display: flex; gap: 10px; justify-content: center; margin: 20px 0; }
+  .nav button { padding: 8px 16px; border-radius: 6px; cursor: pointer; border: none; font-weight: 600; }
+  .nav button.active { background: #7aa2ff; color: white; }
+  .section { display: none; padding: 20px; border-radius: 12px; background: #121834; margin-top: 20px; }
+  .section.active { display: block; }
+  .form-item { margin-bottom: 12px; }
+  input, select, textarea {
+    width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #333; background: #0b1020; color: #f7f9ff;
+  }
+  .btn { background: #7aa2ff; color: white; border: none; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+  .btn:hover { background: #5b85e3; }
+  .roster-card { display: flex; align-items: center; margin-bottom: 8px; background: #0b1020; padding: 6px; border-radius: 8px; }
+  .roster-card img { width: 40px; height: 40px; border-radius: 50%; margin-right: 8px; object-fit: cover; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Generador de grupos</h1>
+    <div class="nav">
+      <button onclick="showSection(1)" class="active">1. Configuración</button>
+      <button onclick="showSection(2)">2. Alumnos</button>
+      <button onclick="showSection(3)">3. Aula</button>
+    </div>
+
+    <!-- CONFIGURACIÓN -->
+    <div id="section-1" class="section active">
+      <h2>Configuración</h2>
+      <div class="form-item">
+        <label>Nombre de la clase</label>
+        <input type="text" id="class-name" placeholder="Ej: 5ºA">
+      </div>
+      <div class="form-item">
+        <label>Clases guardadas</label>
+        <select id="saved-classes" onchange="loadClassFromServer(this.value)">
+          <option value="">-- Selecciona una clase --</option>
+        </select>
+      </div>
+      <div class="form-item">
+        <label>API Base URL</label>
+        <input type="text" id="api-base" value="http://localhost:8000">
+      </div>
+      <button class="btn" onclick="refreshClasses()">🔄 Actualizar lista de clases</button>
+    </div>
+
+    <!-- ALUMNOS -->
+    <div id="section-2" class="section">
+      <h2>Gestión de alumnos</h2>
+      <div class="form-item"><input type="text" id="inNombre" placeholder="Nombre"></div>
+      <div class="form-item"><input type="text" id="inApellidos" placeholder="Apellidos"></div>
+      <div class="form-item">
+        <select id="inGenero">
+          <option value="f">Femenino</option>
+          <option value="m">Masculino</option>
+          <option value="o">Otro</option>
+        </select>
+      </div>
+      <div class="form-item">
+        <label>Foto (JPG)</label>
+        <input type="file" id="inFotoFile" accept="image/jpeg">
+      </div>
+      <button class="btn" onclick="addOrUpdateStudent()">➕ Añadir/Actualizar alumno</button>
+      <div id="roster-preview"></div>
+    </div>
+
+    <!-- AULA -->
+    <div id="section-3" class="section">
+      <h2>Aula</h2>
+      <button class="btn" onclick="generatePDF()">📄 Generar PDF</button>
+      <div id="groups-container"></div>
+    </div>
+  </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+let currentClass = "";
+let roster = [];
+let editingIndex = null;
+
+function showSection(n) {
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
+  document.getElementById(`section-${n}`).classList.add('active');
+  document.querySelector(`.nav button:nth-child(${n})`).classList.add('active');
+}
+
+function apiUrl(path="") {
+  return document.getElementById("api-base").value + path;
+}
+
+async function refreshClasses() {
+  const res = await fetch(apiUrl("/classes"));
+  const classes = await res.json();
+  const sel = document.getElementById("saved-classes");
+  sel.innerHTML = '<option value="">-- Selecciona una clase --</option>';
+  classes.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c;
+    opt.textContent = c;
+    sel.appendChild(opt);
+  });
+}
+
+async function loadClassFromServer(name) {
+  if (!name) return;
+  const res = await fetch(apiUrl(`/classes/${name}`));
+  if (!res.ok) { alert("No se pudo cargar la clase"); return; }
+  const data = await res.json();
+  currentClass = data.name;
+  roster = data.students;
+  renderRoster();
+  document.getElementById("class-name").value = currentClass;
+}
+
+async function saveClassToServer() {
+  if (!currentClass) {
+    currentClass = document.getElementById("class-name").value.trim();
+  }
+  if (!currentClass) { alert("Pon un nombre de clase"); return; }
+  await fetch(apiUrl("/classes"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: currentClass, students: roster })
+  });
+}
+
+async function addOrUpdateStudent() {
+  const nombre = document.getElementById("inNombre").value.trim();
+  const apellidos = document.getElementById("inApellidos").value.trim();
+  const genero = document.getElementById("inGenero").value;
+  const fotoFile = document.getElementById("inFotoFile").files[0];
+  let foto = "";
+  if (fotoFile) {
+    foto = await toBase64(fotoFile);
+  }
+  const student = { name: nombre + " " + apellidos, first: nombre, last: apellidos, genero, ayuda: 2, like: [], avoid: [], foto };
+  if (editingIndex !== null) {
+    roster[editingIndex] = student;
+    editingIndex = null;
+  } else {
+    roster.push(student);
+  }
+  renderRoster();
+  await saveClassToServer();
+}
+
+function renderRoster() {
+  const cont = document.getElementById("roster-preview");
+  cont.innerHTML = "";
+  roster.forEach((s, i) => {
+    const div = document.createElement("div");
+    div.className = "roster-card";
+    div.innerHTML = `<img src="${s.foto || 'https://via.placeholder.com/40'}"/><span>${s.name}</span>
+    <button onclick="editStudent(${i})">✏️</button>
+    <button onclick="deleteStudent(${i})">🗑️</button>`;
+    cont.appendChild(div);
+  });
+}
+
+function editStudent(i) {
+  const s = roster[i];
+  document.getElementById("inNombre").value = s.first;
+  document.getElementById("inApellidos").value = s.last;
+  document.getElementById("inGenero").value = s.genero;
+  editingIndex = i;
+}
+
+async function deleteStudent(i) {
+  roster.splice(i, 1);
+  renderRoster();
+  await saveClassToServer();
+}
+
+function toBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function generatePDF() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  doc.setFontSize(16);
+  doc.text("Aula: " + currentClass, 20, 20);
+  let y = 30;
+  roster.forEach(s => {
+    if (s.foto) {
+      try { doc.addImage(s.foto, "JPEG", 20, y - 6, 6, 6); } catch {}
+    }
+    doc.text(s.name, 30, y);
+    y += 10;
+    if (y > 280) { doc.addPage(); y = 20; }
+  });
+  doc.save("aula.pdf");
+}
+</script>
+</body>
+</html>
+
